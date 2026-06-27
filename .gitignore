@@ -1,0 +1,20 @@
+# Raw data — download via A0 or manually from Dryad
+DATA.zip
+DRYAD_DATA/
+
+# Generated outputs — reproduced by running the notebook
+outputs/
+src/outputs/
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# OS
+.DS_Store
