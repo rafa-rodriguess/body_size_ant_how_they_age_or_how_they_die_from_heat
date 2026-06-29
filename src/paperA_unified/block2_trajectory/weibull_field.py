@@ -931,6 +931,143 @@ def save_tab8(h1e_results: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
+# A3 — Variance partitioning: rho_lab ~ circadian niche + subfamily
+# ---------------------------------------------------------------------------
+
+def variance_partitioning_rho(rho_lab_path: Path) -> dict | None:
+    """
+    Partition adjusted R² of rho_lab between circadian niche and subfamily.
+
+    Fits three OLS models (niche-only, subfamily-only, combined) on the
+    18 species-level rho_lab estimates and computes unique and shared
+    fractions of adj-R² (Legendre & Legendre 2012).
+
+    R²_shared = R²_full − R²_niche_only − R²_sf_only
+    (can be negative if predictors are collinear — reflects redundancy)
+
+    Outputs
+    -------
+    a2_variance_partitioning_rho.csv
+    """
+    _header("A3 — Variance partitioning: rho_lab ~ niche + subfamily")
+
+    if not rho_lab_path.exists():
+        _warn(f"ρ_lab not available: {rho_lab_path}. Skipping variance partitioning.")
+        return None
+
+    rho_df = pd.read_csv(rho_lab_path)
+
+    # Normalise column names (D2 output may use 'rho' or 'rho_lab')
+    if "rho" in rho_df.columns and "rho_lab" not in rho_df.columns:
+        rho_df = rho_df.rename(columns={"rho": "rho_lab"})
+
+    required = ["SPEC", "rho_lab", "temp_niche", "SF"]
+    missing_cols = [c for c in required if c not in rho_df.columns]
+    if missing_cols:
+        _warn(f"Missing columns in rho_lab CSV: {missing_cols}")
+        return None
+
+    df = rho_df[required].dropna().copy()
+    N  = len(df)
+    _result(f"N = {N} species with complete rho_lab + niche + SF data")
+
+    if N < 8:
+        _warn("Too few species for reliable variance partitioning (N < 8)")
+        return None
+
+    try:
+        m_full   = smf.ols("rho_lab ~ C(temp_niche) + C(SF)", data=df).fit()
+        m_niche  = smf.ols("rho_lab ~ C(temp_niche)",          data=df).fit()
+        m_sf     = smf.ols("rho_lab ~ C(SF)",                   data=df).fit()
+        m_null   = smf.ols("rho_lab ~ 1",                       data=df).fit()
+    except Exception as e:
+        _warn(f"OLS fit failed: {e}")
+        return None
+
+    r2_full  = m_full.rsquared_adj
+    r2_niche = m_niche.rsquared_adj
+    r2_sf    = m_sf.rsquared_adj
+    r2_shared = r2_full - r2_niche - r2_sf   # overlap / redundancy
+
+    result = {
+        "N_species":       N,
+        "R2_full_adj":     round(r2_full,   4),
+        "R2_niche_only":   round(r2_niche,  4),
+        "R2_sf_only":      round(r2_sf,     4),
+        "R2_shared":       round(r2_shared, 4),
+        "F_full":          round(m_full.fvalue,   3),
+        "p_full":          round(m_full.f_pvalue, 4),
+    }
+
+    _result(f"R²_adj full  (niche + SF): {r2_full:.4f}  (F={m_full.fvalue:.2f}, p={m_full.f_pvalue:.4f})")
+    _result(f"R²_adj niche only:         {r2_niche:.4f}")
+    _result(f"R²_adj SF only:            {r2_sf:.4f}")
+    _result(f"R²_adj shared (overlap):   {r2_shared:.4f}")
+    if r2_shared < 0:
+        _result("Shared fraction < 0 → strong collinearity between niche and SF "
+                "(predictors explain overlapping variance; consistent with Cramér's V ≈ 0.85)")
+
+    pd.DataFrame([result]).to_csv(_OUT_TAB / "a2_variance_partitioning_rho.csv", index=False)
+    _ok("Saved a2_variance_partitioning_rho.csv")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# A5 — Sensitivity: exclude 3 fallback species from Δρ test
+# ---------------------------------------------------------------------------
+
+def sensitivity_fallback(delta: pd.DataFrame) -> dict | None:
+    """
+    Re-run Δρ Wilcoxon test excluding the 3 species whose ρ_field comes
+    from the pooled AFT fallback model (flagged source='pooled_aft_fallback').
+
+    Tests whether the conclusion that ρ_field < ρ_lab (Δρ > 0) is robust
+    to removing species with uncertain field estimates.
+
+    Outputs
+    -------
+    a2_delta_rho_sensitivity.csv
+    """
+    from scipy.stats import wilcoxon as scipy_wilcoxon
+
+    _header("A5 — Sensitivity: exclude fallback ρ_field species")
+
+    fallback_mask = delta["source"] == "pooled_aft_fallback"
+    fallback_sp   = delta.loc[fallback_mask, "SPEC"].tolist()
+    _result(f"Fallback species excluded: {fallback_sp}  (N={len(fallback_sp)})")
+
+    sub = delta[~fallback_mask].dropna(subset=["delta_rho"]).copy()
+    N     = len(sub)
+    n_pos = (sub["delta_rho"] > 0).sum()
+    _result(f"N after exclusion: {N}  |  N with Δρ > 0: {n_pos}")
+
+    if N < 4:
+        _warn("Too few species for sensitivity Wilcoxon (N < 4)")
+        return None
+
+    stat, p = scipy_wilcoxon(sub["delta_rho"], alternative="greater")
+    _result(f"Wilcoxon (one-sided, Δρ > 0): W={stat:.1f}  p={p:.4f}")
+    _result("Conclusion (sensitivity): " + (
+        "✅ Δρ > 0 maintained after excluding fallback species"
+        if p < 0.05 else
+        "⚠️  Result changes — sensitivity issue"
+    ))
+
+    result = {
+        "N_total":           len(delta),
+        "N_fallback_removed": len(fallback_sp),
+        "fallback_species":  "; ".join(fallback_sp),
+        "N_sensitivity":     N,
+        "n_positive":        int(n_pos),
+        "W":                 float(stat),
+        "p_one_sided":       float(p),
+    }
+    pd.DataFrame([result]).to_csv(_OUT_TAB / "a2_delta_rho_sensitivity.csv", index=False)
+    _ok("Saved a2_delta_rho_sensitivity.csv")
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -989,6 +1126,12 @@ def main() -> None:
         _header("Generating supplemental figures")
         figS1_km_contrast(cohort, delta)
         figS2_aic_comparison(aic_df)
+
+        # A3 — Variance partitioning
+        variance_partitioning_rho(rho_lab_path)
+
+        # A5 — Sensitivity fallback
+        sensitivity_fallback(delta)
     else:
         _warn("\n  Δρ tables and H1e tests require D2 to have been run first.")
         _warn("  When Lab_ants_final_3.csv arrives: run D2, then re-run D5.")
