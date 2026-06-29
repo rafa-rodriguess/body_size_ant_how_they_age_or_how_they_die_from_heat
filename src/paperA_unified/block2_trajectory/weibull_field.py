@@ -97,6 +97,14 @@ _OUT_FIG.mkdir(parents=True, exist_ok=True)
 MIN_COHORTS_FOR_SEPARATE = 3    # minimum cohorts per species for separate Weibull fit
 N_BOOTSTRAP               = 200  # increase to 1000 for final submission
 
+# Taxonomy corrections: fix known typos/truncations in SPEC column from raw data
+SPECIES_NAME_CORRECTIONS = {
+    "lridomyrmex":              "Iridomyrmex",           # capital I, not lowercase l
+    "Camponotus_consobrinusus": "Camponotus_consobrinus", # extra 'us'
+    "Camponotus consobrinusus": "Camponotus consobrinus",
+    "Meranoplus d":             "Meranoplus_diversus",    # truncated name
+}
+
 GROUP_COLORS = {
     "matinal":     "#E07B39",
     "crepuscular": "#9B59B6",
@@ -302,6 +310,10 @@ def estimate_rho_field(cohort: pd.DataFrame) -> pd.DataFrame:
                     })
 
     rho_field = pd.DataFrame(rows).reset_index(drop=True)
+
+    # Apply species name corrections
+    for wrong, correct in SPECIES_NAME_CORRECTIONS.items():
+        rho_field["SPEC"] = rho_field["SPEC"].str.replace(wrong, correct, regex=False)
 
     _info("\n  ρ_field estimates:")
     for _, r in rho_field.sort_values("rho_field").iterrows():

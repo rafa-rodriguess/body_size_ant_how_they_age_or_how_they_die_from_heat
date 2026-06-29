@@ -87,10 +87,36 @@ def fit_h8(df: pd.DataFrame) -> dict:
                  formula=f"logw_c + maxt + {col} + C(SF)",
                  cluster_col="cohort_id", robust=True)
 
-    # Save knot grid
-    knot_df.to_csv(OUT_TAB / "a3_h8_spline_knots.csv", index=False)
-    cph_best.summary[["coef","exp(coef)","exp(coef) lower 95%","exp(coef) upper 95%","p"]]\
-        .reset_index().to_csv(OUT_TAB / "a3_h8_spline_best.csv", index=False)
+    # Save knot grid — use ASCII column name for portability
+    knot_df_out = knot_df.rename(columns={"ΔAIC_vs_linear": "Delta_AIC_vs_linear"})
+    knot_df_out.to_csv(OUT_TAB / "a3_h8_spline_knots.csv", index=False)
+
+    # Save best model coefficients with per-segment CIs
+    best_coef = cph_best.summary[["coef","exp(coef)","exp(coef) lower 95%","exp(coef) upper 95%","p"]]\
+        .reset_index()
+    best_coef.columns = ["covariate","coef","HR","HR_ci_lo","HR_ci_hi","p"]
+    best_coef["p_fmt"] = best_coef["p"].map(lambda x: "<0.001" if x < 0.001 else f"{x:.4f}")
+    # Add per-segment summary rows for easy reading
+    b_m = cph_best.summary.loc["maxt","coef"]
+    b_h = cph_best.summary.loc[col,"coef"]
+    extra_rows = pd.DataFrame([{
+        "covariate": "SEGMENT_below_Tstar",
+        "coef":  round(b_m, 6),
+        "HR":    round(np.exp(b_m), 4),
+        "HR_ci_lo": round(best_coef.loc[best_coef["covariate"]=="maxt","HR_ci_lo"].values[0], 4),
+        "HR_ci_hi": round(best_coef.loc[best_coef["covariate"]=="maxt","HR_ci_hi"].values[0], 4),
+        "p":         best_coef.loc[best_coef["covariate"]=="maxt","p"].values[0],
+        "p_fmt":     best_coef.loc[best_coef["covariate"]=="maxt","p_fmt"].values[0],
+        "note": f"HR per °C below T*={KNOT}°C",
+    }, {
+        "covariate": "SEGMENT_above_Tstar",
+        "coef":  round(b_m + b_h, 6),
+        "HR":    round(np.exp(b_m + b_h), 4),
+        "HR_ci_lo": None, "HR_ci_hi": None, "p": None, "p_fmt": None,
+        "note": f"HR per °C above T*={KNOT}°C (see coef propagation for CI)",
+    }])
+    best_coef_out = pd.concat([best_coef, extra_rows], ignore_index=True)
+    best_coef_out.to_csv(OUT_TAB / "a3_h8_spline_best.csv", index=False)
     _ok("Saved a3_h8_spline_knots.csv + a3_h8_spline_best.csv")
 
     # Spline AIC plot (Fig A3 panel B)
@@ -129,7 +155,8 @@ def fit_h8(df: pd.DataFrame) -> dict:
     _ok("Saved a3_fig3_spline_plateau")
 
     return {"cph_spline": cph_best, "cph_lin": cph_lin, "knot_df": knot_df,
-            "best_knot": KNOT, "ΔAIC": best["ΔAIC_vs_linear"],
+            "best_knot": KNOT, "Delta_AIC": best["ΔAIC_vs_linear"],
+            "ΔAIC": best["ΔAIC_vs_linear"],  # keep legacy key for backward compat
             "HR_below": best.HR_below, "HR_above": best.HR_above,
             "LRT_p": best.LRT_p, "df": df}
 

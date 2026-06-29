@@ -109,7 +109,19 @@ def fit_h9(df: pd.DataFrame) -> dict:
 
     cont_df.to_csv(OUT_TAB / "a3_h9_sf_continuous.csv", index=False)
     heat_df.to_csv(OUT_TAB / "a3_h9_sf_heat30.csv",     index=False)
-    _ok("Saved a3_h9_sf_continuous.csv + a3_h9_sf_heat30.csv")
+
+    # Export joint LRT summary for downstream use in A_tables.py / manuscript
+    lrt_summary = pd.DataFrame([{
+        "model":     "H9_continuous_interaction",
+        "chi2":      round(LR, 4),
+        "df":        len(sf_cols),
+        "p_joint":   round(p_joint, 6),
+        "n_sf_terms": len(sf_cols),
+        "ref_SF":    ref,
+        "Delta_AIC": round(cph.AIC_partial_ - cph0.AIC_partial_, 3),
+    }])
+    lrt_summary.to_csv(OUT_TAB / "a3_h9_lrt_summary.csv", index=False)
+    _ok("Saved a3_h9_sf_continuous.csv + a3_h9_sf_heat30.csv + a3_h9_lrt_summary.csv")
 
     # Effective HR per subfamily plot (Fig A component for fig 5)
     b_base = cph.summary.loc["maxt_c","coef"]
@@ -126,21 +138,56 @@ def fit_h9(df: pd.DataFrame) -> dict:
                          "HR_hi": np.exp(b_eff + 1.96*se_eff)})
     eff_df = pd.DataFrame(eff_rows).sort_values("HR_eff", ascending=False)
 
-    fig, ax = plt.subplots(figsize=(7,4.5))
+    # Build a 2-panel figure: A = continuous temp interaction, B = heat event >30°C
+    fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
+
+    # ── Panel A: continuous temperature ──────────────────────────────────────
+    ax = axes[0]
     for i, row in eff_df.iterrows():
         yi  = eff_df.index.get_loc(i)
         col = SF_PALETTE.get(row["subfamily"], "grey")
         if row["HR_lo"] is not None:
-            ax.plot([row["HR_lo"], row["HR_hi"]], [yi, yi], color=col, lw=2)
-        ax.scatter(row["HR_eff"], yi, color=col, s=85, zorder=5)
+            ax.plot([row["HR_lo"], row["HR_hi"]], [yi, yi], color=col, lw=2, alpha=0.8)
+        ax.scatter(row["HR_eff"], yi, color=col, s=90, zorder=5)
         ax.text(row["HR_eff"] + 0.002, yi, row["subfamily"],
-                va="center", fontsize=10, color=col)
+                va="center", fontsize=9.5, color=col)
     ax.axvline(1, color="grey", lw=1, ls="--")
-    ax.set_yticks([]); ax.set_xlabel("Effective HR per °C max temperature", fontsize=11)
-    ax.set_title(f"H9 — Thermal sensitivity by subfamily (ref: {ref})", fontsize=10)
+    ax.set_yticks([])
+    ax.set_xlabel("Effective HR per °C  (cluster-robust 95% CI)", fontsize=10)
+    ax.set_title(
+        f"A  Thermal sensitivity by subfamily (ref: {ref})\n"
+        f"Joint LRT: chi2({len(sf_cols)}) = {LR:.2f}, p = {p_joint:.4f}",
+        fontsize=9.5, loc="left",
+    )
+
+    # ── Panel B: heat event >30°C ─────────────────────────────────────────────
+    ax = axes[1]
+    heat_eff = pd.DataFrame(heat_rows).sort_values("HR_heat30_extra", ascending=False)
+    for i, row in heat_eff.iterrows():
+        yi  = i   # sequential index works here since we reset below
+        col = SF_PALETTE.get(row["subfamily"], "grey")
+
+    # Rebuild with proper positional index
+    heat_eff = heat_eff.reset_index(drop=True)
+    for yi, row in heat_eff.iterrows():
+        col = SF_PALETTE.get(row["subfamily"], "grey")
+        ax.plot([row["HR_lo"], row["HR_hi"]], [yi, yi], color=col, lw=2, alpha=0.8)
+        ax.scatter(row["HR_heat30_extra"], yi, color=col, s=90, zorder=5)
+        pstr = "<0.001" if row["p"] < 0.001 else f"{row['p']:.3f}"
+        ax.text(row["HR_hi"] + 0.05, yi,
+                f"{row['subfamily']}  p={pstr}", va="center", fontsize=9, color=col)
+    ax.axvline(1, color="grey", lw=1, ls="--")
+    ax.set_yticks([])
+    ax.set_xlabel("HR extra per heat event >30 °C  (95% CI)", fontsize=10)
+    ax.set_title(
+        "B  Heat event (>30°C) interaction by subfamily\n"
+        "(interaction vs. ref subfamily Dolichoderinae)",
+        fontsize=9.5, loc="left",
+    )
+
     plt.tight_layout()
     save_fig(fig, OUT_FIG / "a3_fig5_subfamily_vuln")
-    _ok("Saved a3_fig5_subfamily_vuln")
+    _ok("Saved a3_fig5_subfamily_vuln (2-panel)")
 
     return {"cont_df": cont_df, "heat_df": heat_df,
             "LRT_p": p_joint, "ref_SF": ref}

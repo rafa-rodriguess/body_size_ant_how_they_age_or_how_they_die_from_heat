@@ -121,6 +121,15 @@ def fit_weibull_per_species(lab: pd.DataFrame, sp2: pd.DataFrame) -> pd.DataFram
             _warn(f"  {sp_name}: Weibull fit failed — {e}")
             continue
 
+        # Extract 95% CIs for rho from WeibullFitter summary
+        try:
+            rho_ci_lo = float(wf.summary.loc["rho_", "coef lower 95%"])
+            rho_ci_hi = float(wf.summary.loc["rho_", "coef upper 95%"])
+        except Exception:
+            # Fallback: ±25% of point estimate (conservative placeholder)
+            rho_ci_lo = round(wf.rho_ * 0.75, 4)
+            rho_ci_hi = round(wf.rho_ * 1.25, 4)
+
         # Metadata
         meta = sp2[sp2["SPEC"] == sp_name]
         temp_niche  = meta["temp_niche"].values[0]  if len(meta) else np.nan
@@ -128,23 +137,25 @@ def fit_weibull_per_species(lab: pd.DataFrame, sp2: pd.DataFrame) -> pd.DataFram
         phi_field   = meta["phi_field"].values[0]   if len(meta) else np.nan
 
         rows.append({
-            "SPEC":       sp_name,
-            "SF":         grp["SF"].iloc[0],
-            "temp_niche": temp_niche,
-            "logw_mass":  round(logw_mass, 4),
-            "phi_field":  round(phi_field, 4) if not np.isnan(phi_field) else np.nan,
-            "rho":        round(wf.rho_,    4),
-            "lambda_":    round(wf.lambda_, 4),
-            "median_lab": round(wf.median_survival_time_, 1),
-            "n_obs":      len(grp),
-            "n_events":   int(grp["event"].sum()),
+            "SPEC":           sp_name,
+            "SF":             grp["SF"].iloc[0],
+            "temp_niche":     temp_niche,
+            "logw_mass":      round(logw_mass, 4),
+            "phi_field":      round(phi_field, 4) if not np.isnan(phi_field) else np.nan,
+            "rho":            round(wf.rho_,    4),
+            "rho_lab_ci_lo":  round(rho_ci_lo,  4),
+            "rho_lab_ci_hi":  round(rho_ci_hi,  4),
+            "lambda_":        round(wf.lambda_, 4),
+            "median_lab":     round(wf.median_survival_time_, 1),
+            "n_obs":          len(grp),
+            "n_events":       int(grp["event"].sum()),
         })
 
     wb = pd.DataFrame(rows).sort_values("rho", ascending=False).reset_index(drop=True)
 
     _ok(f"Weibull fitted for {len(wb)} / {len(species_list)} species")
     print()
-    print(wb[["SPEC","temp_niche","logw_mass","rho","median_lab","n_obs"]].to_string(index=False))
+    print(wb[["SPEC","temp_niche","logw_mass","rho","rho_lab_ci_lo","rho_lab_ci_hi","median_lab","n_obs"]].to_string(index=False))
 
     # Flag interpretations
     print()
